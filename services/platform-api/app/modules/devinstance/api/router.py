@@ -20,12 +20,13 @@ from fastapi import (
 
 from app.adapters.k8s import K8sAPIError, K8sClient
 from app.core.logging import get_logger
-from app.core.security import assert_ws_member, get_current_user
+from app.core.security import assert_ws_member, get_current_user, user_from_token
 from app.modules.shared.kueue_status import pick_latest_pod
 from app.modules.workspace import crud as ws_crud
 
 from ..orchestration import (
     add_authorized_key_flow,
+    assert_can_open_dev_instance,
     create_custom_template,
     create_dev_instance_flow,
     delete_custom_template,
@@ -740,7 +741,63 @@ _EXCLUDE_REQ_HEADERS = {
     "upgrade",
     "origin",
     "referer",
+    # 门户凭证不透传给开发机 (开发机内代码可被用户改, 不可信)
+    "authorization",
+    "cookie",  # 单独过滤后重建, 去掉 dev_proxy_token
+    "x-amzn-oidc-data",
+    "x-amzn-oidc-accesstoken",
+    "x-amzn-oidc-identity",
 }
+
+_PROXY_COOKIE = "dev_proxy_token"
+_PROXY_QUERY_TOKEN = "access_token"
+
+
+def _strip_portal_token_from_query(query: str) -> str:
+    """去掉 query 里的 access_token (门户 ID token), 其余参数原样保留。"""
+    from urllib.parse import parse_qsl, urlencode
+
+    if not query:
+        return ""
+    pairs = [
+        (k, v)
+        for k, v in parse_qsl(query, keep_blank_values=True)
+        if k != _PROXY_QUERY_TOKEN
+    ]
+    return urlencode(pairs)
+
+
+def _upstream_cookie_header(cookies: dict[str, str]) -> str | None:
+    """重建发给开发机的 Cookie 头: 保留 Jupyter/code-server 自己的 cookie (如 _xsrf),
+    去掉门户的 dev_proxy_token。"""
+    kept = [f"{k}={v}" for k, v in cookies.items() if k != _PROXY_COOKIE]
+    return "; ".join(kept) or None
+
+
+async def _resolve_proxy_user(
+    headers: Any, query_params: Any, cookies: dict[str, str]
+) -> dict[str, Any]:
+    """解出 proxy 调用者: Bearer 头 (Cognito / API token) > ?access_token= > cookie。
+
+    query / cookie 只接受 Cognito ID token (与 AuthMiddleware 一致)。
+    解不出 / 无效 → 401。
+    """
+    auth = headers.get("authorization", "")
+    bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    try:
+        if bearer:
+            return await user_from_token(bearer)
+        token = (
+            query_params.get(_PROXY_QUERY_TOKEN, "").strip()
+            or cookies.get(_PROXY_COOKIE, "").strip()
+        )
+        return await user_from_token(token, allow_api_token=False)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — 验签失败等
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "invalid authentication"
+        ) from exc
 _EXCLUDE_RESP_HEADERS = {
     "content-length",
     "connection",
@@ -821,11 +878,17 @@ async def _proxy_jupyter_impl(
     request: Request,
     k8s: K8sClient,
 ) -> Response:
+    # 资源级鉴权: AuthMiddleware 只验 "token 有效", 这里必须验 "此人能开这台开发机"
+    # (创建者 / 平台超管 / 被分享者; 不含 ws-admin)。每次请求实时校验, 撤销分享即时生效。
+    user = await _resolve_proxy_user(
+        request.headers, request.query_params, request.cookies
+    )
     row = await crud.get(None, id)
     if row is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"dev instance not found: {id}"
         )
+    await assert_can_open_dev_instance(row, user)
     if _proxy_blocked_phase(row.get("phase")):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -840,7 +903,7 @@ async def _proxy_jupyter_impl(
         upstream_path = f"api/v1/dev-instances/{id}/proxy/{path}"
 
     target_url = await _resolve_proxy_target(k8s, row, upstream_path)
-    qs = request.url.query
+    qs = _strip_portal_token_from_query(request.url.query)
     if qs:
         target_url = f"{target_url}?{qs}"
 
@@ -849,6 +912,9 @@ async def _proxy_jupyter_impl(
         for k, v in request.headers.items()
         if k.lower() not in _EXCLUDE_REQ_HEADERS
     }
+    upstream_cookie = _upstream_cookie_header(request.cookies)
+    if upstream_cookie:
+        fwd_headers["cookie"] = upstream_cookie
     body = await request.body()
 
     try:
@@ -950,12 +1016,17 @@ _PROXY_DESCRIPTION = (  # i18n-exempt: openapi
     "(path 限本开发机 proxy), 供后续无 query token 的子资源 (css/js) 认证.\n\n"
     "**gate**: phase 含 `Stopped` / `Terminating` → 409; Pod 没有 / 还没拿到 IP → 503; "
     "上游 (Pod / service) 连不上或超时 → 502. 其余 phase (含空串/启动中) 一律放行.\n\n"
-    "**鉴权**: 由 AuthMiddleware 统一处理, 除 `Authorization: Bearer` 外还接受 "
-    "`?access_token=` query 与 `dev_proxy_token` cookie (浏览器子资源用); "
-    "**本路由不再额外校验 ws 成员**.\n\n"
+    "**鉴权**: AuthMiddleware 先验 token 有效 (除 `Authorization: Bearer` 外还接受 "
+    "`?access_token=` query 与 `dev_proxy_token` cookie, 供浏览器子资源用); "
+    "本路由再按 token 解出调用者做**资源级授权**: 仅 **创建者本人 / 平台超管 / 被创建者分享的人** "
+    "可访问 (与 authorized-keys 同一闸; ws-admin 不自动获得别人开发机), 每次请求实时校验, "
+    "撤销分享后立即 403. 门户 token (Authorization / access_token / dev_proxy_token) "
+    "**不会**转发给开发机.\n\n"
     "WebSocket (Code Editor 初始化 / JupyterLab kernel) 走独立的 `/proxy/{path:path}` websocket 路由."
 )
 _PROXY_RESPONSES = {  # i18n-exempt: openapi
+    401: {"description": "未登录 / token 无效"},
+    403: {"description": "非创建者本人 / 超管 / 被分享者"},
     404: {"description": "开发机不存在"},
     409: {"description": "开发机已 Stopped / Terminating, 代理已关"},
     502: {"description": "上游 (Pod / service) 请求异常"},
@@ -1092,47 +1163,52 @@ async def proxy_jupyter_ws(
     k8s: K8sClient = Depends(get_k8s_client),
 ) -> None:
     import websockets
-    from app.core.config import get_settings
-    from app.core.cognito_jwt import verify_cognito_id_token
 
-    settings = get_settings()
-
-    # 1) 鉴权: 验 token (middleware 不拦 WS, 必须自己验)。
-    #    优先 query 的 access_token; 没有则取 cookie dev_proxy_token (Code Editor 的
+    # 1) 鉴权 (middleware 不拦 WS, 必须自己验): 解出调用者身份。
+    #    Bearer 头 > query access_token > cookie dev_proxy_token (Code Editor 的
     #    WS 握手是浏览器自动发起, URL 常不带 query token, 靠 HTTP proxy 首次种的 cookie)。
-    token = (
-        websocket.query_params.get("access_token", "").strip()
-        or websocket.cookies.get("dev_proxy_token", "").strip()
-    )
-    if not token:
+    try:
+        user = await _resolve_proxy_user(
+            websocket.headers, websocket.query_params, websocket.cookies
+        )
+    except HTTPException as exc:
+        logger.warning("dev_instance.proxy.ws_auth_fail", id=str(id), err=str(exc.detail))
         await websocket.close(code=4401)  # 4401: 自定义 "unauthorized"
         return
-    try:
-        verify_cognito_id_token(token, settings)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("dev_instance.proxy.ws_auth_fail", id=str(id), err=str(exc))
-        await websocket.close(code=4401)
-        return
 
-    # 2) 解析 upstream 目标 (复用 HTTP proxy 的三层解析), http scheme → ws scheme。
-    #    upstream 是集群内开发机 pod 的明文连接 (pod 不跑 TLS), 走 VPC 东西向,
-    #    不面向公网; 浏览器侧那段独立走 ALB/SSM 的加密连接。故此处明文是必然且安全。
     row = await crud.get(None, id)
-    if row is None or _proxy_blocked_phase(row.get("phase")):
+    if row is None:
         await websocket.close(code=4404)
         return
+    # 2) 资源级授权: 与 HTTP proxy / authorized-keys 同一闸 (创建者 / 超管 / 被分享者)。
+    try:
+        await assert_can_open_dev_instance(row, user)
+    except HTTPException:
+        logger.warning(
+            "dev_instance.proxy.ws_forbidden",
+            id=str(id), user=str(user.get("username") or ""),
+        )
+        await websocket.close(code=4403)  # 4403: 自定义 "forbidden"
+        return
+    if _proxy_blocked_phase(row.get("phase")):
+        await websocket.close(code=4404)
+        return
+
+    # 3) 解析 upstream 目标 (复用 HTTP proxy 的三层解析), http scheme → ws scheme。
+    #    upstream 是集群内开发机 pod 的明文连接 (pod 不跑 TLS), 走 VPC 东西向,
+    #    不面向公网; 浏览器侧那段独立走 ALB/SSM 的加密连接。故此处明文是必然且安全。
     # JupyterLab base_url 带前缀, WS (kernel 等) 也要带完整前缀; code-editor 走裸 path。
     upstream_path = path
     if row.get("app_type") == "jupyterlab":
         upstream_path = f"api/v1/dev-instances/{id}/proxy/{path}"
     http_target = await _resolve_proxy_target(k8s, row, upstream_path)
     ws_target = http_target.replace("http://", "ws://", 1)  # nosemgrep: detect-insecure-websocket — 集群内 pod upstream 明文, 非公网, 见上方注释
-    # 透传 query (含 code-server 需要的参数; access_token 一并带过去无害)
-    qs = websocket.url.query
+    # 透传 query (含 code-server 需要的参数), 但去掉门户 access_token, 不泄露给开发机
+    qs = _strip_portal_token_from_query(websocket.url.query)
     if qs:
         ws_target = f"{ws_target}?{qs}"
 
-    # 3) 接受浏览器侧 WS, 连 upstream, 双向转发。
+    # 4) 接受浏览器侧 WS, 连 upstream, 双向转发。
     #    subprotocols: 把浏览器请求的子协议透传给 upstream (code-server 可能用)。
     sub = websocket.headers.get("sec-websocket-protocol")
     await websocket.accept(subprotocol=(sub.split(",")[0].strip() if sub else None))

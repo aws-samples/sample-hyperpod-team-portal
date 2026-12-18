@@ -96,6 +96,28 @@ async def get_current_user_allow_query(request: Request) -> dict[str, Any]:
     return await _user_from_cognito_token(token, settings)
 
 
+async def user_from_token(token: str, *, allow_api_token: bool = True) -> dict[str, Any]:
+    """原始 token → user dict (Cognito ID token / hypd_ API token)。
+
+    供无法走 Depends(get_current_user) 的入口 (dev-instance proxy 的 query/cookie
+    token、WebSocket 握手) 解出调用者身份, 以便做资源级鉴权。
+    """
+    token = (token or "").strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="missing authentication",
+        )
+    if token.startswith(TOKEN_PREFIX):
+        if not allow_api_token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="API token not accepted here",
+            )
+        return await _api_token_user(token)
+    return await _user_from_cognito_token(token, get_settings())
+
+
 async def require_admin(
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
