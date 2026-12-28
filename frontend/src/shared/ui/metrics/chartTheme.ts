@@ -1,4 +1,8 @@
-import type { EChartsOption } from 'echarts';
+import type {
+  EChartsOption,
+  XAXisComponentOption,
+  YAXisComponentOption,
+} from 'echarts';
 import * as echarts from 'echarts/core';
 import type { ThemeMode } from '@/store';
 import i18n, { currentLocale } from '@/shared/i18n';
@@ -205,6 +209,16 @@ const axisFormatterFor = (unit: string) => (v: number) => {
   return `${+v.toFixed(2)}${pct}`;
 };
 
+// echarts 6 types every axis as a union of category/value/time/log options.
+// Narrow the baseline axes to their concrete kind so callers can spread
+// `...base.xAxis` / `...base.yAxis` and override fields without type errors.
+type TimeXAxisOption = Extract<XAXisComponentOption, { type?: 'time' }>;
+type ValueYAxisOption = Extract<YAXisComponentOption, { type?: 'value' }>;
+export type BaseLineOption = EChartsOption & {
+  xAxis: TimeXAxisOption;
+  yAxis: ValueYAxisOption;
+};
+
 /**
  * Full baseline EChartsOption — apply `{...baseLineOption(unit, names, mode), series: [...]}`.
  * Every subsequent spread in a caller will override these defaults cleanly.
@@ -213,7 +227,7 @@ export const baseLineOption = (
   unit: string,
   seriesNames: string[],
   mode: ThemeMode = 'light',
-): EChartsOption => {
+): BaseLineOption => {
   const p = paletteFor(mode);
   return {
     backgroundColor: 'transparent',
