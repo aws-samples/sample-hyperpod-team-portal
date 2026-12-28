@@ -10,6 +10,8 @@ overrides:
   axios: '>=1.18.0'
   postcss: '>=8.5.18'
   dompurify: '>=3.4.12'
+  nanoid: '>=3.3.18 <4'
+  semver: '>=6.3.2 <7'
 
 # pnpm v10+ 默认不跑依赖的 install 脚本 (v11 直接报 ERR_PNPM_IGNORED_BUILDS);
 # esbuild 需要 postinstall 校验/安装平台二进制, 显式放行。
