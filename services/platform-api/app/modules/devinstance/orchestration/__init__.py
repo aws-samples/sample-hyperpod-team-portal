@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from .authorized_keys import add_authorized_key_flow
+from .authorized_keys import add_authorized_key_flow, assert_can_open_dev_instance
 from .create import create_dev_instance_flow
 from .lifecycle import (
     delete_flow,
@@ -38,6 +38,7 @@ from .templates import (
 
 __all__ = [
     "add_authorized_key_flow",
+    "assert_can_open_dev_instance",
     "create_custom_template",
     "create_dev_instance_flow",
     "delete_custom_template",
