@@ -10,7 +10,7 @@ export default function DocsDevInstance() {
   return (
     <DocPage
       title="开发机 · 文档"
-      description="云端开发环境 — 选个模板就能用, 带 GPU、预装好的 ML 环境和团队共享盘, 浏览器直接打开 Jupyter / Code Editor。"
+      description="云端开发环境 — 选个模板就能用, 带 GPU、预装好的 ML 环境和团队共享盘, 本地终端 / VS Code 通过 SSH 直连。"
       meta={<Text type="secondary">v3 · 2026-06-25</Text>}
     >
       <DocSection title="它是什么" subTitle="What it is" marginTop={0}>
@@ -25,7 +25,7 @@ export default function DocsDevInstance() {
             <li>可以用平台准备好的基础镜像, 也可以填自己的镜像地址 (如管理员开放了自定义)。</li>
             <li>支持随时停止 / 启动 — 停止后不再计费算力, 你的代码盘 (EBS) 会保留, 下次启动接着用。</li>
             <li>可挂载被授权的团队共享盘 (FSx / S3), 数据集、代码、模型直接读写。</li>
-            <li>开好后, 浏览器一键打开 Jupyter / Code Editor; 也支持本地终端 / 本地 VS Code 接入。</li>
+            <li>开好后, 用本地终端 (SSH) 或本地 VS Code (Remote-SSH) 接入。</li>
           </ul>
         </UserBlock>
       </DocSection>
@@ -52,21 +52,12 @@ export default function DocsDevInstance() {
       <DocSection title="怎么连接使用" subTitle="Connect">
         <UserBlock>
           <Paragraph style={{ marginBottom: 6 }}>
-            开发机运行起来后, 详情页有两个入口:
+            开发机运行起来后, 在详情页点<b>"连接"</b>, 弹窗里有:
           </Paragraph>
           <ul style={{ paddingLeft: 20, marginBottom: 0 }}>
-            <li>
-              <b>"打开 Jupyter / Code Editor"</b> — 最常用。直接在浏览器新标签里打开开发界面,
-              无需任何本地安装或配置, 点开就能写代码、跑 notebook。
-            </li>
-            <li>
-              <b>"连接"</b> — 给习惯本地工具的人, 弹出三种命令行 / 本地接入方式:
-              <ul style={{ paddingLeft: 20, marginBottom: 0, marginTop: 4 }}>
-                <li><b>终端 (SSH)</b> — 复制一行命令, 在本地终端直接进开发机</li>
-                <li><b>VS Code Remote-SSH</b> — 复制配置片段, 用本地 VS Code 远程连上去</li>
-                <li><b>SSM 直连</b> — 命令行进入, 适合排查问题</li>
-              </ul>
-            </li>
+            <li><b>配置公钥</b> (首次必做) — 粘贴本地 SSH 公钥, 平台代为写入开发机 <code>authorized_keys</code></li>
+            <li><b>终端 (SSH)</b> — 复制一行命令, 在本地终端直接进开发机</li>
+            <li><b>VS Code Remote-SSH</b> — 复制配置片段, 用本地 VS Code 远程连上去</li>
           </ul>
         </UserBlock>
       </DocSection>
@@ -97,7 +88,7 @@ export default function DocsDevInstance() {
           <ul style={{ paddingLeft: 20, marginBottom: 6 }}>
             <li><b>(空)</b> → <b>Initialized</b>: CR 刚创建, Operator 还没首次 reconcile / 已接管</li>
             <li><b>Progressing</b>: Pod 创建中 / 拉镜像 / 挂 EBS / 启动 SSM agent / 初始化 IDE</li>
-            <li><b>Available</b>: 终态目标, 可点"连接"或"打开 IDE"</li>
+            <li><b>Available</b>: 终态目标, 可点"连接"</li>
             <li><b>Stopped</b>: 主动停 / 被空闲回收, EBS 保留, 点"启动"恢复</li>
             <li><b>Degraded</b>: Pod CrashLoop / 节点失联 / EBS 挂载失败 — 看详情页"状态时间线"排查</li>
             <li><b>Queued / Error</b>: Pod 反推态 (仅详情页 sync 时出现)</li>

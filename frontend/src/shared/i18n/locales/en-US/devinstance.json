@@ -17,9 +17,7 @@
     "cloneConfig": "Clone config",
     "share": "Share",
     "resize": "Resize",
-    "connect": "Connect",
-    "openCodeEditor": "Open Code Editor",
-    "openJupyterLab": "Open JupyterLab"
+    "connect": "Connect"
   },
   "confirm": {
     "stopTitle": "Stop dev instance?",

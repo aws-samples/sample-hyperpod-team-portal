@@ -159,26 +159,6 @@ class Settings(BaseSettings):
         description="SSM Activation 用的 IAM role ARN (sagemaker-space-SSMManagedNode-*)",
     )
 
-    # ===== 开发机 HTTP 代理 (浏览器开 JupyterLab/Code Editor) =====
-    # 三层目标解析顺序 (router.py:_resolve_proxy_target):
-    #   1) 设了 dev_proxy_local_target → 走该地址 (本地 mac 用 kubectl
-    #      port-forward 转发到 localhost:18888 调试)
-    #   2) 容器内 KUBERNETES_SERVICE_HOST 在 → service DNS (生产 in-cluster)
-    #   3) podIP fallback (后端在 VPC 外但路由打通时)
-    # 生产 EKS 部署一般不用配, 自动走第 2 条.
-    dev_proxy_local_target: str = Field(
-        default="",
-        description="本地 hack: localhost:18888 (kubectl port-forward 端口); 生产留空",
-    )
-    # 浏览器 window.open(/proxy/) 是导航请求, 无法设 Authorization header.
-    # 启用此项后, auth_middleware 会放行 /proxy/* 路径下 ?access_token= query
-    # 参数. 仅本地 mac 调试用; 生产 ALB authenticate-cognito 自带 session
-    # cookie, 不需要 query token, 此项保持 False.
-    enable_dev_proxy_query_token: bool = Field(
-        default=False,
-        description="放行 /proxy/?access_token= query 参数 (M1 本地 hack, 生产禁用)",
-    )
-
     # ===== Monitoring (AMP — Amazon Managed Prometheus) =====
     # 监控取数统一走 AMP + SigV4 (本地 / 生产同源). 必须配 AMP_WORKSPACE_ID,
     # 否则 /monitoring 取数报错. 凭证: 本地 aws cli profile, 生产 Pod Identity.

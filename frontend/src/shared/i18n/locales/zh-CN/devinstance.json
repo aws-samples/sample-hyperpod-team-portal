@@ -17,9 +17,7 @@
     "cloneConfig": "克隆配置",
     "share": "分享",
     "resize": "修改规格",
-    "connect": "连接",
-    "openCodeEditor": "打开 Code Editor",
-    "openJupyterLab": "打开 JupyterLab"
+    "connect": "连接"
   },
   "confirm": {
     "stopTitle": "停止开发机？",

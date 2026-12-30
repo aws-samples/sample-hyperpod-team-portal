@@ -104,7 +104,6 @@ Every doc is available in English and Simplified Chinese (`*.zh-CN.md`). Use the
 | [identity-center-cognito-configuration.md](docs/identity-center-cognito-configuration.md) | Connect IAM Identity Center (SAML) to Cognito |
 | [internal-domain-deployment.md](docs/internal-domain-deployment.md) | Internal domain + private certificate + ALB HTTPS |
 | [internal-alb-with-domainname.md](docs/internal-alb-with-domainname.md) | CloudFront + VPC origin + internal ALB |
-| [WebSocketProxyFix.md](docs/WebSocketProxyFix.md) | Code Editor WebSocket issue behind CloudFront |
 | [controller-deployment.md](docs/controller-deployment.md) | platform-controller deployment |
 | [fsx-storage-quota-design.md](docs/fsx-storage-quota-design.md) | FSx directory quota design |
 | [fsx-mount-pv-pvc-cr-explained.md](docs/fsx-mount-pv-pvc-cr-explained.md) | How FSx is mounted (PV / PVC / CR) |

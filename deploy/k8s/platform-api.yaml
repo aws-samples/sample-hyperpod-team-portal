@@ -50,10 +50,6 @@ spec:
         # PKCE redirect_uri (前端从 /auth/config 取). 必须与 Cognito App Client
         # 注册的 callback URL 精确一致 (含 http/端口/路径), 否则 redirect_mismatch.
         - { name: LOCAL_CALLBACK_URL, value: "<LOCAL_CALLBACK_URL>" }
-        # 放行 /dev-instances/{id}/proxy/?access_token= query 鉴权 (浏览器开
-        # Code Editor/JupyterLab 是导航/WS 请求, 无法设 Authorization header)。
-        # 无 ALB authenticate-cognito (SSM 隧道 / 无域名联调) 时必须 true。
-        - { name: ENABLE_DEV_PROXY_QUERY_TOKEN, value: "true" }
         - { name: EKS_CLUSTER_NAME, value: "<EKS_CLUSTER>" }
         - { name: HYPERPOD_CLUSTER_NAME, value: "<HYPERPOD_CLUSTER>" }
         # HyperPod 集群 CloudWatch 日志组全名 (训练/开发机日志快路径, 单集群部署直配)。

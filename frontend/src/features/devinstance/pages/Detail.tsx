@@ -22,7 +22,6 @@ import {
   ControlOutlined,
   CopyOutlined,
   DeleteOutlined,
-  DesktopOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   ShareAltOutlined,
@@ -31,7 +30,6 @@ import {
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import {
-  buildProxyUrl,
   deleteDevInstance,
   getAccessInfo,
   getDevInstance,
@@ -444,26 +442,6 @@ export default function DevDetail() {
             onClick={handleConnect}
           >
             {t('actions.connect')}
-          </Button>
-          <Button
-            icon={<DesktopOutlined />}
-            disabled={!running}
-            onClick={() =>
-              window.open(
-                // JupyterLab 设了 base_url, 根路径 / 返回 404, 入口是 /lab;
-                // Code Editor 直接走根路径。
-                buildProxyUrl(
-                  id,
-                  instance?.app_type === 'code-editor' ? '' : 'lab',
-                ),
-                '_blank',
-                'noopener',
-              )
-            }
-          >
-            {instance?.app_type === 'code-editor'
-              ? t('actions.openCodeEditor')
-              : t('actions.openJupyterLab')}
           </Button>
         </Space>
 
