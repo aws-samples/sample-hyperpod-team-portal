@@ -65,20 +65,6 @@ async def _assert_can_configure_ssh(row: dict[str, Any], user: dict[str, Any] | 
     )
 
 
-async def assert_can_open_dev_instance(
-    row: dict[str, Any], user: dict[str, Any] | None
-) -> None:
-    """"能打开 code editor / JupyterLab" 闸 (浏览器 proxy 用)。
-
-    与 _assert_can_configure_ssh 同一授权集合 (创建者 / 平台超管 / 被分享者),
-    但 **不** 放行 user=None: proxy 是外部入口, 解不出用户必须拒绝 (fail closed)。
-    分享关系每次请求实时查, 撤销分享后下一次请求即 403。
-    """
-    if user is None or not _username(user):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing authentication")
-    await _assert_can_configure_ssh(row, user)
-
-
 async def add_authorized_key_flow(
     k8s: K8sClient,
     id_: Any,

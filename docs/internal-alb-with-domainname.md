@@ -208,28 +208,6 @@ aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch
 echo "✓ Route 53 A record → CloudFront"
 ```
 
-## Step 7 · (Optional) WebSocket support
-
-If the application needs WebSocket (for example, the VS Code Web IDE), add an additional cache behavior:
-
-```bash
-# Get the current distribution config
-aws cloudfront get-distribution-config --id $CF_ID --output json > /tmp/cf-config.json
-ETAG=$(python3 -c "import json; print(json.load(open('/tmp/cf-config.json'))['ETag'])")
-
-# Add a CacheBehavior for the WebSocket path (no caching + forward all headers)
-# PathPattern: "/api/v1/dev-instances/*/proxy/*"
-# CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad (CachingDisabled)
-# OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 (AllViewer)
-# Required fields: SmoothStreaming, FieldLevelEncryptionId, LambdaFunctionAssociations, FunctionAssociations
-
-# Update the distribution
-aws cloudfront update-distribution --id $CF_ID --if-match $ETAG \
-  --distribution-config file:///tmp/cf-config-updated.json
-```
-
-> ⚠️ **Known limitation**: VS Code Web (code-server) hard-codes the WebSocket address to the pod's private IP. Even if CloudFront proxies WebSocket correctly, the browser still cannot connect directly to a private IP inside the VPC. We recommend using an SSM tunnel or VS Code Remote-SSH instead.
-
 ---
 
 ## Known issues and caveats

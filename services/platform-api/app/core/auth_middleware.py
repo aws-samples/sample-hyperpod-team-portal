@@ -134,22 +134,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return
 
         # 路径 3 · query string ?access_token= (浏览器无法设 Authorization header).
-        # 适用:
+        # 仅限:
         #   - /logs/stream (SSE / EventSource)
         #   - /logs/history/download (浏览器直接打开链接触发文件下载, 同样无 header)
-        #   - /dev-instances/{id}/proxy/* (本地 mac 浏览器开 JupyterLab/Code-Editor,
-        #     需要 settings.enable_dev_proxy_query_token=True; 生产 ALB
-        #     authenticate-cognito 后浏览器自带 ELB session cookie, 此项保持
-        #     False)
         path_str = request.url.path
-        is_logs_stream = path_str.endswith(
-            ("/logs/stream", "/logs/history/download")
-        )
-        is_proxy = "/dev-instances/" in path_str and "/proxy/" in path_str
-        allow_query = is_logs_stream or (
-            is_proxy and getattr(settings, "enable_dev_proxy_query_token", False)
-        )
-        if allow_query:
+        if path_str.endswith(("/logs/stream", "/logs/history/download")):
             qtoken = request.query_params.get("access_token", "").strip()
             if qtoken:
                 from app.core.cognito_jwt import verify_cognito_id_token
@@ -157,20 +146,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     verify_cognito_id_token(qtoken, settings)
                 except Exception as exc:
                     raise _AuthFailure(401, f"Cognito query token invalid: {exc}")
-                return
-
-        # 路径 4 · proxy 路径的 cookie token.
-        # Code Editor/JupyterLab 首页 (导航请求) 带 ?access_token=, proxy handler
-        # 验过后 Set-Cookie; 之后首页引用的 css/js/png 等子资源是浏览器自动发起,
-        # URL 不带 query token, 靠这个 cookie 认证 (cookie 同源自动带)。
-        if is_proxy:
-            ctoken = request.cookies.get("dev_proxy_token", "").strip()
-            if ctoken:
-                from app.core.cognito_jwt import verify_cognito_id_token
-                try:
-                    verify_cognito_id_token(ctoken, settings)
-                except Exception as exc:
-                    raise _AuthFailure(401, f"Cognito cookie token invalid: {exc}")
                 return
 
         # 啥都没

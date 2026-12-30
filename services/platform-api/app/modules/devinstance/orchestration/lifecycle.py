@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -19,10 +17,6 @@ from ..api.schemas import DevInstanceUpdate
 from ..persistence import crud
 
 logger = get_logger(__name__)
-
-_SSM_REGISTRATION_PATH = "/var/lib/amazon/ssm/registration"
-_SSM_CONTAINER = "ssm-agent-sidecar"
-_WORKSPACE_CONTAINER = "workspace"
 
 
 async def sync_from_k8s(
@@ -84,54 +78,9 @@ async def sync_from_k8s(
     instance["last_condition_message"] = latest.get("message")
     instance["last_sync_at"] = datetime.now(UTC).isoformat()
 
-    if "Available" in instance["phase"] and not instance.get("ssm_managed_id"):
-        try:
-            ssm_id = await _extract_ssm_id(k8s, instance)
-            if ssm_id:
-                instance["ssm_managed_id"] = ssm_id
-        except Exception as exc:  # noqa: BLE001
-            logger.info(
-                "dev_instance.sync.ssm_extract_fail",
-                id=str(instance.get("id")),
-                err=str(exc),
-            )
-
     if persist:
         await crud.update(None, instance)
     return instance, conditions
-
-
-async def _extract_ssm_id(
-    k8s: K8sClient, instance: dict[str, Any]
-) -> str | None:
-    pod = await k8s.get_pod_by_workspace(
-        instance["k8s_namespace"], instance["k8s_workspace_name"]
-    )
-    if not pod:
-        return None
-    pod_name = (pod.get("metadata") or {}).get("name")
-    if not pod_name:
-        return None
-    raw = await k8s.read_pod_file(
-        namespace=instance["k8s_namespace"],
-        pod_name=pod_name,
-        container=_SSM_CONTAINER,
-        path=_SSM_REGISTRATION_PATH,
-    )
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw)
-        if isinstance(data, dict):
-            mid = data.get("ManagedInstanceID") or data.get(
-                "managedInstanceID"
-            )
-            if mid:
-                return mid
-    except json.JSONDecodeError:
-        pass
-    m = re.search(r"(mi-[0-9a-f]{8,})", raw)
-    return m.group(1) if m else None
 
 
 async def stop_flow(
@@ -191,226 +140,6 @@ async def start_flow(
     # directSSH: pod 重新起来后 addon 自动重建 ssh-<name> Service + external-dns
     # 同步 DNS, 固定 DNS 名停启不变, 平台无需做任何注册。
     return row
-
-
-# 防止 fire-and-forget asyncio.create_task 被 GC 吞掉异常的 strong-ref set
-_BG_TASKS: set["asyncio.Task[Any]"] = set()
-
-
-async def _post_start_ssm_init(
-    k8s: K8sClient, instance: dict[str, Any]
-) -> None:
-    """Stop→Start 后重跑 SSM 注册 (老 mi 失效, sidecar 新 Pod 重启 ssm-agent).
-
-    跟 create.py:_post_create_ssm_init 行为一样, 但拷过来避免循环 import.
-    """
-    from .ssm_register import register_ssm_in_sidecar
-
-    inst_id = str(instance.get("id") or "")
-    try:
-        await crud.update(
-            None, {**instance, "ssm_init_status": "registering"}
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.info("ssm_init.start.mark_fail", id=inst_id, err=str(exc))
-
-    try:
-        mi = await register_ssm_in_sidecar(k8s, instance)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("ssm_init.start.unexpected", id=inst_id, err=str(exc))
-        mi = None
-
-    try:
-        latest = await crud.get(None, inst_id) or instance
-    except Exception:  # noqa: BLE001
-        latest = instance
-
-    if mi:
-        latest["ssm_managed_id"] = mi
-        latest["ssm_init_status"] = "done"
-    else:
-        latest["ssm_init_status"] = "failed"
-
-    try:
-        await crud.update(None, latest)
-        logger.info(
-            "ssm_init.start.complete",
-            id=inst_id,
-            mi=mi,
-            status=latest["ssm_init_status"],
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("ssm_init.start.write_fail", id=inst_id, err=str(exc))
-
-
-# 创建期 SSM 注册的"事后兜底": 创建流的后台任务 (_post_create_ssm_init) 是
-# 一次性的 —— 若创建初期因资源紧张, sidecar 在 _wait_sidecar_present 的 600s 窗口
-# 内一直没 running, 注册任务就超时放弃, 之后不再重试, 开发机永远卡在 Progressing
-# (边车 not-ready)。这里在"用户打开详情页"时做一次补偿: 若开发机已卡够久且
-# sidecar 现在确实 running 了 (资源后来够了), 就再触发一次注册。
-_SSM_RECOVER_MIN_AGE_SEC = 15 * 60  # 创建满 15min 才补 (与后端注册全链路最坏耗时
-
-
-async def maybe_recover_ssm(k8s: K8sClient, instance: dict[str, Any]) -> None:
-    """详情页读取时的 SSM 注册兜底 (fire-and-forget, 不阻塞响应)。
-
-    仅在以下条件**全满足**时, 后台触发一次 register_ssm_in_sidecar:
-      - phase 卡在"启动中"(非 Available / 非 Stopped / 非 Terminating)
-      - 创建已超过 15 分钟 (创建流那次 600s 窗口早已结束, 无并发)
-      - ssm_init_status 非 registering (registering 表示已有任务在跑, 不重入)
-      - 容器级精准判据 (_ssm_recoverable_by_pod): 主容器已 ready 且 sidecar running
-        但 not-ready —— 即"资源已就位、容器已起、纯差 SSM 注册"。这把真正的注册
-        问题与"资源不足/拉镜像慢"(主容器都没 ready) 区分开, 后者直接跳过不触发。
-
-    注意: 不能凭 DDB 的 ssm_init_status=done / 有 ssm_managed_id 就跳过 —— pod 重建
-    (stop→start / 崩溃重启) 后, DDB 还留着上次注册的 done+旧 mi, 但新 pod 边车并未
-    重新注册。此时应以 pod 真实状态 (_ssm_recoverable_by_pod) 为准判断是否补注册。
-    """
-    phase = str(instance.get("phase") or "")
-    if "Available" in phase or "Stopped" in phase or "Terminating" in phase:
-        return
-    # 只挡 registering (已有注册任务在跑, 防并发); done/有 mi 不再硬跳过 —— 由下方
-    # 容器级判据看当前 pod 边车是否真 ready 决定, 覆盖 pod 重建后 DDB 状态过期的情况。
-    if instance.get("ssm_init_status") == "registering":
-        return
-
-    created_at = instance.get("created_at")
-    if not created_at:
-        return
-    try:
-        created_dt = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
-        if created_dt.tzinfo is None:
-            created_dt = created_dt.replace(tzinfo=UTC)
-    except (ValueError, TypeError):
-        return
-    age_sec = (datetime.now(UTC) - created_dt).total_seconds()
-    if age_sec < _SSM_RECOVER_MIN_AGE_SEC:
-        return
-
-    # 精准判据: 只有"主容器已 ready 且 sidecar 容器 running 但 not-ready"才补注册。
-    # 这能把"卡 Progressing"里真正的 SSM 注册问题, 和"资源不足/拉镜像慢"区分开:
-    #   - 资源不足/拉镜像中 → 主容器没 ready (甚至容器没起) → 不触发 (避免空等 600s)
-    #   - 纯差 SSM 注册     → 主容器 ready + sidecar running 卡 not-ready → 触发
-    inst_id = str(instance.get("id") or "")
-    try:
-        recoverable = await _ssm_recoverable_by_pod(k8s, instance)
-    except Exception as exc:  # noqa: BLE001
-        logger.info("ssm_recover.pod_check_skip", id=inst_id, err=str(exc))
-        return
-    if not recoverable:
-        return
-
-    import asyncio
-
-    logger.info("ssm_recover.trigger", id=inst_id, phase=phase, age_sec=int(age_sec))
-    # 复用 _post_start_ssm_init: 它会标 registering → 调 register → 写回 mi/状态。
-    # registering 标记同时挡住后续详情请求重复触发 (上面的 registering 过滤)。
-    _bg = asyncio.create_task(_post_start_ssm_init(k8s, instance))
-    _BG_TASKS.add(_bg)
-    _bg.add_done_callback(_BG_TASKS.discard)
-
-
-async def ssm_recovery_sweep(interval_sec: int = 900) -> None:
-    """后台周期扫描: 对所有 ws 卡 Progressing 的开发机补 SSM 注册 (默认 15 分钟一轮)。
-
-    访问驱动的补偿 (list/detail 触发) 只在有人看页面时跑; 本 sweep 兜住"pod 重建后
-    无人访问 → 永远卡 Progressing"的洞。由 main.py lifespan 起后台任务。
-
-    多副本安全: maybe_recover_ssm 靠 registering 标记 + register 幂等防重, 无需 leader 锁。
-    维护: 每轮 list 所有 ws → list 各 ws 开发机 → maybe_recover_ssm (仅对边车 not-ready
-    的真正触发)。单轮异常不中断循环; 收到 CancelledError (关闭) 正常退出。
-    """
-    import asyncio
-
-    from app.adapters.k8s import K8sClient
-    from app.core.config import get_settings
-    from app.modules.workspace.persistence import crud as ws_crud
-    from . import crud as dev_crud
-
-    while True:
-        try:
-            await asyncio.sleep(interval_sec)  # 先睡, 避开启动峰值
-            k8s = K8sClient(context=get_settings().kube_context or None)
-            workspaces = await ws_crud.list_workspaces(None)
-            n_scan = 0
-            for ws in workspaces:
-                ws_id = str(ws.get("workspace_id") or ws.get("id") or "")
-                if not ws_id:
-                    continue
-                rows = await dev_crud.list_by_workspace(None, ws_id)
-                for row in rows:
-                    n_scan += 1
-                    # maybe_recover_ssm 内部再筛 (Progressing + 15min + 边车 not-ready),
-                    # 只对真卡住的触发补注册; 其余瞬间跳过。
-                    await maybe_recover_ssm(k8s, row)
-            logger.info("ssm_sweep.done", scanned=n_scan, ws=len(workspaces))
-        except asyncio.CancelledError:
-            logger.info("ssm_sweep.cancelled")
-            raise
-        except Exception as exc:  # noqa: BLE001 - 单轮出错不能让循环死掉
-            logger.warning("ssm_sweep.error", err=str(exc))
-
-
-def schedule_ssm_recovery(k8s: K8sClient, rows: list[dict[str, Any]]) -> None:
-    """列表页用: 对一批开发机后台跑 SSM 注册兜底 (fire-and-forget, 不阻塞列表响应)。
-
-    每行先走 maybe_recover_ssm 的纯 DDB 预筛 (phase/mi/ssm_init_status/创建时间),
-    绝大多数行瞬间排除、零 K8s 调用; 仅"疑似卡住"的极少数行才查 pod。整体丢后台,
-    列表响应不等。registering 标记防重入 (30s 轮询 + 多副本不会重复触发)。
-    """
-    import asyncio
-
-    async def _run() -> None:
-        for r in rows:
-            try:
-                await maybe_recover_ssm(k8s, r)
-            except Exception as exc:  # noqa: BLE001
-                logger.info(
-                    "ssm_recover.list_skip", id=str(r.get("id")), err=str(exc)
-                )
-
-    _bg = asyncio.create_task(_run())
-    _BG_TASKS.add(_bg)
-    _bg.add_done_callback(_BG_TASKS.discard)
-
-
-def _container_ready(statuses: list[dict[str, Any]], name: str) -> tuple[bool, bool]:
-    """返 (running, ready): 该容器是否 running、是否 ready。找不到返 (False, False)。
-
-    pod dict 经 to_dict() 是 snake_case (container_statuses), 但保留 camelCase
-    兜底 (与 ssm_register._wait_sidecar_present 同口径)。
-    """
-    for cs in statuses:
-        if cs.get("name") != name:
-            continue
-        running = (cs.get("state") or {}).get("running") is not None
-        return running, bool(cs.get("ready"))
-    return False, False
-
-
-async def _ssm_recoverable_by_pod(
-    k8s: K8sClient, instance: dict[str, Any]
-) -> bool:
-    """查 pod 容器级状态, 判断"是不是纯差 SSM 注册"(可补) 还是"资源/镜像问题"(不补)。
-
-    可补 = 主容器 (workspace) 已 ready 且 sidecar 容器 running 但 not-ready。
-      - 主容器没 ready / 容器没起 → 资源不足或拉镜像中, 注册补了也没用 (sidecar 还没 running)
-      - sidecar 已 ready → 其实已经注册好了 (理论不该进到这), 不补
-    """
-    pod = await k8s.get_pod_by_workspace(
-        instance["k8s_namespace"], instance["k8s_workspace_name"]
-    )
-    if not pod:
-        return False
-    status_ = pod.get("status") or {}
-    statuses = (
-        status_.get("container_statuses")
-        or status_.get("containerStatuses")
-        or []
-    )
-    _, main_ready = _container_ready(statuses, _WORKSPACE_CONTAINER)
-    sc_running, sc_ready = _container_ready(statuses, _SSM_CONTAINER)
-    return main_ready and sc_running and not sc_ready
 
 
 async def delete_flow(

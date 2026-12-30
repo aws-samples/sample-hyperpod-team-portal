@@ -6,7 +6,6 @@ K8s Workspace CR 是 SoT; DDB ResourceIndex 写索引.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import yaml
@@ -14,7 +13,6 @@ from fastapi import HTTPException, status
 
 from app.adapters.k8s import K8sAPIError, K8sClient
 from app.adapters.k8s.workspace_resources import SA_NAME as WORKSPACE_SA_NAME
-from app.core.config import get_settings
 from app.core.i18n import t
 from app.core.labels import sanitize_label_value
 from app.core.priority_defaults import default_priority_class
@@ -27,7 +25,6 @@ from ..api.schemas import DevInstanceCreate
 from ..domain.cr import render_workspace_cr
 from ..persistence import crud
 from .mounts import resolve_mounts
-from .ssm_register import register_ssm_in_sidecar
 
 logger = get_logger(__name__)
 
@@ -304,55 +301,3 @@ async def create_dev_instance_flow(
     # ssh-<name> Service + external-dns 同步 DNS, access-info 端点即时读回。
     return row
 
-
-# 防止 fire-and-forget asyncio.create_task 被 GC 吞掉异常的 strong-ref set
-_BG_TASKS: set[asyncio.Task[Any]] = set()
-
-
-# 已停用: 平台切 directSSH 后不再做 SSM 注册, 创建流不再调用此函数 (待清理)。
-async def _post_create_ssm_init(
-    k8s: K8sClient, instance: dict[str, Any]
-) -> None:
-    """后台 SSM 初始化任务 · 创建流派出, 不阻塞 HTTP 响应.
-
-    成功: 写 ssm_managed_id + ssm_init_status='done'
-    失败: 写 ssm_init_status='failed' (用户可在 UI 手动重试 /remote-access)
-    """
-    inst_id = str(instance.get("id") or "")
-    try:
-        # 标记 registering · 让前端能显示 "正在初始化 SSM..."
-        await crud.update(
-            None,
-            {**instance, "ssm_init_status": "registering"},
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.info("ssm_init.mark_registering_fail", id=inst_id, err=str(exc))
-
-    try:
-        mi = await register_ssm_in_sidecar(k8s, instance)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("ssm_init.unexpected", id=inst_id, err=str(exc))
-        mi = None
-
-    # 重新拉一次 instance, 用户可能此期间改了名等 (虽然几率小)
-    try:
-        latest = await crud.get(None, inst_id) or instance
-    except Exception:  # noqa: BLE001
-        latest = instance
-
-    if mi:
-        latest["ssm_managed_id"] = mi
-        latest["ssm_init_status"] = "done"
-    else:
-        latest["ssm_init_status"] = "failed"
-
-    try:
-        await crud.update(None, latest)
-        logger.info(
-            "ssm_init.complete",
-            id=inst_id,
-            mi=mi,
-            status=latest["ssm_init_status"],
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("ssm_init.write_fail", id=inst_id, err=str(exc))

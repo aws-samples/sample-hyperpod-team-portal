@@ -119,27 +119,3 @@ export function getDevInstanceKueueDetail(
   );
 }
 
-/**
- * 拼浏览器打开 JupyterLab/Code Editor 的 proxy URL.
- * 后端 /proxy/* 转发到主容器 :8888.
- *
- * - 生产 ALB authenticate-cognito 后, window.open 带 ELB session cookie,
- *   后端 auth_middleware ALB 路径校验通过, 不需要 query token.
- * - 本地 mac 调试时若启用 enable_dev_proxy_query_token, 这里把 ID token
- *   拼到 ?access_token= (生产环境此 env 关闭, 这段不生效, 但也不冲突).
- *
- * NOTE: JupyterLab 302-redirects when the trailing slash is missing — always keep it.
- */
-export function buildProxyUrl(id: string, path = ''): string {
-  const clean = path.replace(/^\/+/, '');
-  const base = `/api/v1/dev-instances/${encodeURIComponent(id)}/proxy/${clean}`;
-  let token: string | null = null;
-  try {
-    token = localStorage.getItem('auth_id_token');
-  } catch {
-    /* SSR / privacy mode */
-  }
-  if (!token) return base;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}access_token=${encodeURIComponent(token)}`;
-}

@@ -10,7 +10,7 @@ export default function DocsDevInstance() {
   return (
     <DocPage
       title="Dev Instance · Docs"
-      description="A cloud development environment: pick a template and it is ready to use, with GPUs, a preinstalled ML environment, and the team's shared disks; open Jupyter / Code Editor right in the browser."
+      description="A cloud development environment: pick a template and it is ready to use, with GPUs, a preinstalled ML environment, and the team's shared disks; connect over SSH from your local terminal or VS Code."
       meta={<Text type="secondary">v3 · 2026-06-25</Text>}
     >
       <DocSection title="What It Is" subTitle="What it is" marginTop={0}>
@@ -25,7 +25,7 @@ export default function DocsDevInstance() {
             <li>You can use a base image prepared by the platform, or enter your own image address (if admins have enabled custom images).</li>
             <li>Stop / start at any time: once stopped, compute is no longer billed, and your code disk (EBS) is kept for the next start.</li>
             <li>You can mount the team shared disks (FSx / S3) you have been granted access to, and read and write datasets, code, and models directly.</li>
-            <li>Once it is up, open Jupyter / Code Editor in the browser with one click; access from a local terminal / local VS Code is also supported.</li>
+            <li>Once it is up, connect from a local terminal (SSH) or local VS Code (Remote-SSH).</li>
           </ul>
         </UserBlock>
       </DocSection>
@@ -52,21 +52,12 @@ export default function DocsDevInstance() {
       <DocSection title="How to Connect" subTitle="Connect">
         <UserBlock>
           <Paragraph style={{ marginBottom: 6 }}>
-            Once the dev instance is running, the details page has two entry points:
+            Once the dev instance is running, click <b>"Connect"</b> on the details page. The dialog shows:
           </Paragraph>
           <ul style={{ paddingLeft: 20, marginBottom: 0 }}>
-            <li>
-              <b>"Open JupyterLab" / "Open Code Editor"</b>: the most common. Opens the development interface in a new browser tab,
-              with no local installation or configuration; click it and start writing code and running notebooks.
-            </li>
-            <li>
-              <b>"Connect"</b>: for people who prefer local tools; opens a dialog with three command-line / local access methods:
-              <ul style={{ paddingLeft: 20, marginBottom: 0, marginTop: 4 }}>
-                <li><b>Terminal (SSH)</b>: copy one command and enter the dev instance directly from your local terminal</li>
-                <li><b>VSCode Remote-SSH</b>: copy a config snippet and connect remotely with your local VS Code</li>
-                <li><b>Direct SSM connection</b>: command-line access, suited to troubleshooting</li>
-              </ul>
-            </li>
+            <li><b>Configure public key</b> (required the first time): paste your SSH public key and the platform writes it to the dev instance's <code>authorized_keys</code></li>
+            <li><b>Terminal (SSH)</b>: copy one command and enter the dev instance directly from your local terminal</li>
+            <li><b>VSCode Remote-SSH</b>: copy a config snippet and connect remotely with your local VS Code</li>
           </ul>
         </UserBlock>
       </DocSection>
@@ -97,7 +88,7 @@ export default function DocsDevInstance() {
           <ul style={{ paddingLeft: 20, marginBottom: 6 }}>
             <li><b>(empty)</b> → <b>Initialized</b>: the CR was just created, and the Operator has not done its first reconcile / has taken over</li>
             <li><b>Progressing</b>: Pod being created / pulling the image / attaching EBS / starting the SSM agent / initializing the IDE</li>
-            <li><b>Available</b>: the target state; you can click "Connect" or "Open JupyterLab" / "Open Code Editor"</li>
+            <li><b>Available</b>: the target state; you can click "Connect"</li>
             <li><b>Stopped</b>: stopped by you / reclaimed for being idle; the EBS volume is kept, click "Start" to restore it</li>
             <li><b>Degraded</b>: Pod CrashLoop / node lost / EBS mount failed; check "Status timeline (K8s Conditions)" on the details page to troubleshoot</li>
             <li><b>Queued / Error</b>: states inferred from the Pod (only appear when the details page syncs)</li>

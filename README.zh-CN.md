@@ -104,7 +104,6 @@ docs/                        部署 / 接入 / 设计文档
 | [identity-center-cognito-configuration](docs/identity-center-cognito-configuration.zh-CN.md) | IAM Identity Center (SAML) 接入 Cognito |
 | [internal-domain-deployment](docs/internal-domain-deployment.zh-CN.md) | 内网域名 + 内网证书 + ALB HTTPS |
 | [internal-alb-with-domainname](docs/internal-alb-with-domainname.zh-CN.md) | CloudFront + VPC Origin + Internal ALB |
-| [WebSocketProxyFix](docs/WebSocketProxyFix.zh-CN.md) | CloudFront 下 Code Editor WebSocket 问题 |
 | [controller-deployment](docs/controller-deployment.zh-CN.md) | platform-controller 部署 |
 | [fsx-storage-quota-design](docs/fsx-storage-quota-design.zh-CN.md) | FSx 目录配额方案 |
 | [fsx-mount-pv-pvc-cr-explained](docs/fsx-mount-pv-pvc-cr-explained.zh-CN.md) | FSx 挂载机制 (PV / PVC / CR) |

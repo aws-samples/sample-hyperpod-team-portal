@@ -208,28 +208,6 @@ aws route53 change-resource-record-sets --hosted-zone-id $ZONE_ID --change-batch
 echo "✓ Route 53 A record → CloudFront"
 ```
 
-## Step 7 · (可选) WebSocket 支持
-
-如果应用有 WebSocket 需求 (如 VS Code Web IDE), 需要添加额外的 CacheBehavior:
-
-```bash
-# 获取当前 distribution config
-aws cloudfront get-distribution-config --id $CF_ID --output json > /tmp/cf-config.json
-ETAG=$(python3 -c "import json; print(json.load(open('/tmp/cf-config.json'))['ETag'])")
-
-# 添加 WebSocket 路径的 CacheBehavior (不缓存 + 转发所有 headers)
-# PathPattern: "/api/v1/dev-instances/*/proxy/*"
-# CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad (CachingDisabled)
-# OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3 (AllViewer)
-# 必须包含字段: SmoothStreaming, FieldLevelEncryptionId, LambdaFunctionAssociations, FunctionAssociations
-
-# 更新 distribution
-aws cloudfront update-distribution --id $CF_ID --if-match $ETAG \
-  --distribution-config file:///tmp/cf-config-updated.json
-```
-
-> ⚠️ **已知限制**: VS Code Web (code-server) 会将 WebSocket 地址硬编码为 pod 内网 IP, 即使 CloudFront 正确代理 WebSocket, 浏览器仍无法直连 VPC 内网 IP. 推荐使用 SSM 隧道或 VSCode Remote-SSH 方案.
-
 ---
 
 ## 已知问题 & 注意事项
